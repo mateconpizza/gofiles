@@ -1,0 +1,31 @@
+version: "2"
+
+linters:
+  default: all
+  disable:
+    - cyclop
+    - depguard
+    - exhaustruct
+    - funlen
+    - gocognit
+    - goconst
+    - gomodguard
+    - lll
+    - nlreturn
+    - noinlineerr
+    - varnamelen
+    - wrapcheck
+    - wsl
+    - wsl_v5
+  exclusions:
+    rules:
+      - path: "files_test.go"
+        linters:
+          - gosec
+        text: "G304"
+      - path: "files_test.go"
+        linters:
+          - maintidx
+      - path: "manager.go"
+        linters:
+          - gochecknoglobals
