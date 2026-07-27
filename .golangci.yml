@@ -25,7 +25,9 @@ linters:
         text: "G304"
       - path: "files_test.go"
         linters:
+          - dupl
           - maintidx
+          - nestif
       - path: "manager.go"
         linters:
           - gochecknoglobals

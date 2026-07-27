@@ -19,3 +19,28 @@ repos:
         language: golang
         require_serial: true
         pass_filenames: false
+  - repo: local
+    hooks:
+      - id: go-vet
+        name: go vet
+        entry: go vet ./...
+        language: system
+        pass_filenames: false
+
+      - id: go-build
+        name: go build
+        entry: go build ./...
+        language: system
+        pass_filenames: false
+
+      - id: go-unit-tests
+        name: go test
+        entry: go test ./...
+        language: system
+        pass_filenames: false
+
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy
+        language: system
+        pass_filenames: false
