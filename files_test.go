@@ -1988,3 +1988,308 @@ func TestNewWithData(t *testing.T) {
 		})
 	}
 }
+
+func TestNewJSON(t *testing.T) {
+	t.Parallel()
+
+	type sample struct {
+		Name string `json:"name"`
+		Age  int    `json:"age"`
+	}
+
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T, dir string) string // returns path
+		value       *sample
+		wantErr     error
+		wantErrBool bool
+		wantErrMsg  string
+		wantContent string // expected file content on disk; empty skips the check
+	}{
+		{
+			name: "creates_new_file_with_json_content",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "new.json")
+			},
+			value:       &sample{Name: "gomarks", Age: 3},
+			wantContent: "{\n  \"name\": \"gomarks\",\n  \"age\": 3\n}",
+		},
+		{
+			name: "empty_struct_marshals_zero_values",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "empty.json")
+			},
+			value:       &sample{},
+			wantContent: "{\n  \"name\": \"\",\n  \"age\": 0\n}",
+		},
+		{
+			name: "nil_pointer_value_marshals_null",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "nil.json")
+			},
+			value:       nil,
+			wantContent: "null",
+		},
+		{
+			name: "creates_file_in_nested_nonexistent_directory",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "nested", "deep", "file.json")
+			},
+			value:       &sample{Name: "nested", Age: 1},
+			wantContent: "{\n  \"name\": \"nested\",\n  \"age\": 1\n}",
+		},
+		{
+			name: "fails_when_file_already_exists",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				path := filepath.Join(dir, "existing.json")
+				if err := os.WriteFile(path, []byte("old"), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return path
+			},
+			value:   &sample{Name: "x", Age: 1},
+			wantErr: os.ErrExist,
+		},
+		{
+			name: "fails_with_unclean_path",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return dir + "/sub/../file.json"
+			},
+			value:   &sample{Name: "x", Age: 1},
+			wantErr: files.ErrInvalidFilepath,
+		},
+		{
+			name: "fails_when_parent_is_a_file_not_a_directory",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				parentFile := filepath.Join(dir, "parent")
+				if err := os.WriteFile(parentFile, []byte("x"), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return filepath.Join(parentFile, "child.json")
+			},
+			value:       &sample{Name: "x", Age: 1},
+			wantErrBool: true,
+		},
+		{
+			name: "single_field_struct",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "single.json")
+			},
+			value:       &sample{Name: "solo"},
+			wantContent: "{\n  \"name\": \"solo\",\n  \"age\": 0\n}",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := t.TempDir()
+			path := tt.setup(t, tmpDir)
+
+			err := files.NewJSON(path, tt.value)
+
+			if tt.wantErr != nil {
+				if err == nil {
+					t.Fatalf("NewJSON(%q) expected error %v, got nil", path, tt.wantErr)
+				}
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("NewJSON(%q) expected error %v, got %v", path, tt.wantErr, err)
+				}
+				return
+			}
+
+			if tt.wantErrBool {
+				if err == nil {
+					t.Fatalf("NewJSON(%q) expected error, got nil", path)
+				}
+				if tt.wantErrMsg != "" && !strings.Contains(err.Error(), tt.wantErrMsg) {
+					t.Fatalf("NewJSON(%q) expected error containing %q, got %v", path, tt.wantErrMsg, err)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("NewJSON(%q) unexpected error: %v", path, err)
+			}
+
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading written file: %v", err)
+			}
+			if string(got) != tt.wantContent {
+				t.Fatalf("file content = %q; want %q", string(got), tt.wantContent)
+			}
+		})
+	}
+}
+
+func TestWriteJSONIfChanged(t *testing.T) {
+	t.Parallel()
+
+	type sample struct {
+		Name string `json:"name"`
+		Age  int    `json:"age"`
+	}
+
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T, dir string) string // returns path
+		value       *sample
+		force       bool
+		wantWrote   bool
+		wantErr     error
+		wantErrBool bool
+		wantContent string // expected file content on disk after the call
+	}{
+		{
+			name: "creates_new_file_when_absent",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "new.json")
+			},
+			value:       &sample{Name: "gomarks", Age: 3},
+			force:       false,
+			wantWrote:   true,
+			wantContent: "{\n  \"name\": \"gomarks\",\n  \"age\": 3\n}",
+		},
+		{
+			name: "no_write_when_content_unchanged",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				path := filepath.Join(dir, "same.json")
+				content := "{\n  \"name\": \"same\",\n  \"age\": 5\n}"
+				if err := os.WriteFile(path, []byte(content), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return path
+			},
+			value:       &sample{Name: "same", Age: 5},
+			force:       false,
+			wantWrote:   false,
+			wantContent: "{\n  \"name\": \"same\",\n  \"age\": 5\n}",
+		},
+		{
+			name: "writes_when_content_differs",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				path := filepath.Join(dir, "changed.json")
+				content := "{\n  \"name\": \"old\",\n  \"age\": 1\n}"
+				if err := os.WriteFile(path, []byte(content), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return path
+			},
+			value:       &sample{Name: "new", Age: 2},
+			force:       false,
+			wantWrote:   true,
+			wantContent: "{\n  \"name\": \"new\",\n  \"age\": 2\n}",
+		},
+		{
+			name: "force_true_overwrites_even_when_identical",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				path := filepath.Join(dir, "forced_same.json")
+				content := "{\n  \"name\": \"same\",\n  \"age\": 5\n}"
+				if err := os.WriteFile(path, []byte(content), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return path
+			},
+			value:       &sample{Name: "same", Age: 5},
+			force:       true,
+			wantWrote:   true,
+			wantContent: "{\n  \"name\": \"same\",\n  \"age\": 5\n}",
+		},
+		{
+			name: "force_true_overwrites_different_content",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				path := filepath.Join(dir, "forced_diff.json")
+				content := "{\n  \"name\": \"old\",\n  \"age\": 1\n}"
+				if err := os.WriteFile(path, []byte(content), files.FilePerm); err != nil {
+					t.Fatalf("setup write failed: %v", err)
+				}
+				return path
+			},
+			value:       &sample{Name: "fresh", Age: 9},
+			force:       true,
+			wantWrote:   true,
+			wantContent: "{\n  \"name\": \"fresh\",\n  \"age\": 9\n}",
+		},
+		{
+			name: "nil_value_writes_null_when_absent",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "nil.json")
+			},
+			value:       nil,
+			force:       false,
+			wantWrote:   true,
+			wantContent: "null",
+		},
+		{
+			name: "creates_file_in_nested_nonexistent_directory",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return filepath.Join(dir, "nested", "deep", "file.json")
+			},
+			value:       &sample{Name: "nested", Age: 1},
+			force:       false,
+			wantWrote:   true,
+			wantContent: "{\n  \"name\": \"nested\",\n  \"age\": 1\n}",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := t.TempDir()
+			path := tt.setup(t, tmpDir)
+
+			wrote, err := files.WriteJSONIfChanged(path, tt.value, tt.force)
+
+			if tt.wantErr != nil {
+				if err == nil {
+					t.Fatalf("WriteJSONIfChanged(%q) expected error %v, got nil", path, tt.wantErr)
+				}
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("WriteJSONIfChanged(%q) expected error %v, got %v", path, tt.wantErr, err)
+				}
+				return
+			}
+
+			if tt.wantErrBool {
+				if err == nil {
+					t.Fatalf("WriteJSONIfChanged(%q) expected error, got nil", path)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("WriteJSONIfChanged(%q) unexpected error: %v", path, err)
+			}
+
+			if wrote != tt.wantWrote {
+				t.Errorf("WriteJSONIfChanged(%q) wrote = %v; want %v", path, wrote, tt.wantWrote)
+			}
+
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading file after call: %v", err)
+			}
+			if string(got) != tt.wantContent {
+				t.Fatalf("file content = %q; want %q", string(got), tt.wantContent)
+			}
+		})
+	}
+}

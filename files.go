@@ -2,6 +2,8 @@
 package files
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -497,6 +499,90 @@ func CollapseHomeDir(p string) string {
 	return "~" + p[len(home):]
 }
 
+// NewJSON writes v to path as JSON, failing if the file already exists.
+func NewJSON[T any](path string, v *T) error {
+	return writeJSON(path, v, false)
+}
+
+// WriteJSON writes v to path as JSON, overwriting the file if it exists.
+func WriteJSON[T any](path string, v *T) error {
+	return writeJSON(path, v, true)
+}
+
+// WriteJSONIfChanged writes v to path as JSON only if the content differs
+// from what's already there (or force is true / the file doesn't exist).
+//
+// Returns whether a write occurred.
+func WriteJSONIfChanged[T any](path string, v *T, force bool) (bool, error) {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return false, fmt.Errorf("error marshalling JSON: %w", err)
+	}
+
+	if Exists(path) && !force {
+		clean := filepath.Clean(path)
+		if clean != path {
+			return false, fmt.Errorf("%w: %q", ErrInvalidFilepath, path)
+		}
+
+		existing, err := os.ReadFile(clean)
+		if err != nil {
+			return false, fmt.Errorf("error reading existing file: %w", err)
+		}
+
+		if bytes.Equal(existing, data) {
+			return false, nil
+		}
+	}
+
+	if err := writeBytes(path, data); err != nil {
+		return false, err
+	}
+
+	slog.Debug("JsonWrite success", "path", path)
+
+	return true, nil
+}
+
+// writeJSON marshals v and writes it to path, failing if the file exists and
+// force is false.
+func writeJSON[T any](path string, v *T, force bool) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("error marshalling JSON: %w", err)
+	}
+
+	if Exists(path) && !force {
+		return fmt.Errorf("%w: %q", os.ErrExist, path)
+	}
+
+	return writeBytes(path, data)
+}
+
+// ReadJSON unmarshals the JSON data from the specified file.
+func ReadJSON[T any](s string, v *T) error {
+	clean := filepath.Clean(s)
+	if clean != s {
+		return fmt.Errorf("%w: %q", ErrInvalidFilepath, s)
+	}
+
+	if !Exists(clean) {
+		return fmt.Errorf("%w: %q", os.ErrNotExist, clean)
+	}
+
+	content, err := os.ReadFile(clean)
+	if err != nil {
+		return err
+	}
+
+	err = json.Unmarshal(content, v)
+	if err != nil {
+		return fmt.Errorf("error unmarshalling JSON: %w", err)
+	}
+
+	return nil
+}
+
 // PrioritizeFile moves a file to the front of the list.
 func PrioritizeFile(files []string, name string) {
 	if len(files) == 0 {
@@ -559,6 +645,25 @@ func saveBytestToFile(f *os.File, data []byte) error {
 	err := os.WriteFile(f.Name(), data, FilePerm)
 	if err != nil {
 		return fmt.Errorf("error writing to temp file: %w", err)
+	}
+
+	return nil
+}
+
+// writeBytes writes pre-marshalled data to path, creating or overwriting the file.
+func writeBytes(path string, data []byte) error {
+	f, err := New(path, true)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			slog.Error("closing file", "file", path, "error", err)
+		}
+	}()
+
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("error writing to file: %w", err)
 	}
 
 	return nil
