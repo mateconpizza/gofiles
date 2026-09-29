@@ -32,6 +32,12 @@ func (fm *FileManager) Exists(path string) bool { return Exists(path) }
 // ExistsErr returns an error if a path does not exist or cannot be accessed.
 func (fm *FileManager) ExistsErr(path string) error { return ExistsErr(path) }
 
+// EnsureExt appends the specified suffix to the filename.
+func (fm *FileManager) EnsureExt(s, suffix string) string { return EnsureExt(s, suffix) }
+
+// StripExts removes all suffixes from the path.
+func (fm *FileManager) StripExts(p string) string { return StripExts(p) }
+
 // Find returns a list of files matching the provided pattern.
 func (fm *FileManager) Find(root, pattern string) ([]string, error) { return Find(root, pattern) }
 
