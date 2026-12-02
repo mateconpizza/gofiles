@@ -3,6 +3,7 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,7 +125,7 @@ func Copy(src, dst string) error {
 	}
 	defer func() {
 		if err := srcFile.Close(); err != nil {
-			slog.Error("err closing file", "name", srcFile.Name())
+			slog.Debug("err closing file", "name", srcFile.Name())
 		}
 	}()
 
@@ -138,7 +139,7 @@ func Copy(src, dst string) error {
 	}
 	defer func() {
 		if err := dstFile.Close(); err != nil {
-			slog.Error("err closing file", "name", dstFile.Name())
+			slog.Debug("err closing file", "name", dstFile.Name())
 		}
 	}()
 
@@ -354,19 +355,41 @@ func RemoveEmptyDirs(root string) error {
 	return nil
 }
 
-// CloseAndRemove closes the provided file and deletes the associated temporary file.
+// RemoveWithException removes all entries in dir except those whose names are
+// in keep.
+func RemoveWithException(dir string, keep map[string]struct{}) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if _, ok := keep[entry.Name()]; ok {
+			continue
+		}
+
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// CloseAndRemove closes the provided file and deletes the associated temporary
+// file.
 func CloseAndRemove(f *os.File) {
 	if f == nil {
-		slog.Error("closing file: *os.File is nil")
+		slog.Debug("closing file: *os.File is nil")
 		return
 	}
 
 	if err := f.Close(); err != nil {
-		slog.Error("closing file", "file", f.Name(), "error", err)
+		slog.Debug("closing file", "file", f.Name(), "error", err)
 	}
 
 	if err := Remove(f.Name()); err != nil {
-		slog.Error("removing file", "file", f.Name(), "error", err)
+		slog.Debug("removing file", "file", f.Name(), "error", err)
 	}
 }
 
@@ -449,6 +472,44 @@ func FindByExtension(root string, ext ...string) ([]string, error) {
 	return fs, nil
 }
 
+// FindRecursively recursively finds all files in root matching the specified extension.
+func FindRecursively(ctx context.Context, root, ext string) ([]string, error) {
+	var matches []string
+
+	// Ensure extension starts with a dot (e.g., "enc" -> ".enc")
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		// Check for context cancellation at each step
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+
+		if err != nil {
+			return err
+		}
+
+		// Skip directories
+		if d.IsDir() {
+			return nil
+		}
+
+		// Check extension
+		if filepath.Ext(path) == ext {
+			matches = append(matches, path)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return matches, nil
+}
+
 // EnsureExt appends the specified suffix to the filename.
 func EnsureExt(s, suffix string) string {
 	if s == "" || suffix == "" || suffix == "." {
@@ -500,14 +561,10 @@ func CollapseHomeDir(p string) string {
 }
 
 // NewJSON writes v to path as JSON, failing if the file already exists.
-func NewJSON[T any](path string, v *T) error {
-	return writeJSON(path, v, false)
-}
+func NewJSON[T any](path string, v *T) error { return writeJSON(path, v, false) }
 
 // WriteJSON writes v to path as JSON, overwriting the file if it exists.
-func WriteJSON[T any](path string, v *T) error {
-	return writeJSON(path, v, true)
-}
+func WriteJSON[T any](path string, v *T) error { return writeJSON(path, v, true) }
 
 // WriteJSONIfChanged writes v to path as JSON only if the content differs
 // from what's already there (or force is true / the file doesn't exist).
@@ -658,7 +715,7 @@ func writeBytes(path string, data []byte) error {
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			slog.Error("closing file", "file", path, "error", err)
+			slog.Debug("closing file", "file", path, "error", err)
 		}
 	}()
 
@@ -688,7 +745,7 @@ func mkdir(s string) error {
 // given directory.
 func findByExt(root, ext string) ([]string, error) {
 	if !Exists(root) {
-		slog.Error("path not found", "path", root)
+		slog.Debug("path not found", "path", root)
 		return nil, ErrPathNotFound
 	}
 

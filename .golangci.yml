@@ -28,6 +28,11 @@ linters:
           - dupl
           - maintidx
           - nestif
+          - exhaustruct_v5
       - path: "manager.go"
         linters:
           - gochecknoglobals
+      - path: "json.go"
+        linters:
+          - ireturn
+          - exhaustruct_v5

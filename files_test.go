@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -254,7 +256,7 @@ func TestNew(t *testing.T) {
 			if f != nil {
 				defer func() {
 					if err := f.Close(); err != nil {
-						slog.Error("closing source file", "file", f.Name(), "error", err)
+						slog.Debug("closing source file", "file", f.Name(), "error", err)
 					}
 				}()
 			}
@@ -2289,6 +2291,133 @@ func TestWriteJSONIfChanged(t *testing.T) {
 			}
 			if string(got) != tt.wantContent {
 				t.Fatalf("file content = %q; want %q", string(got), tt.wantContent)
+			}
+		})
+	}
+}
+
+func TestRemoveWithException(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		files     map[string]string
+		keep      map[string]struct{}
+		want      []string
+		createDir bool
+		emptyPath bool
+		wantErr   error
+	}{
+		{
+			name:      "removes_unkept_files",
+			files:     map[string]string{"keep.txt": "keep", "remove.txt": "remove"},
+			keep:      map[string]struct{}{"keep.txt": {}},
+			want:      []string{"keep.txt"},
+			createDir: true,
+		},
+		{
+			name: "preserves_kept_directory",
+			files: map[string]string{
+				"keep/file.txt": "keep",
+				"remove.txt":    "remove",
+			},
+			keep:      map[string]struct{}{"keep": {}},
+			want:      []string{"keep"},
+			createDir: true,
+		},
+		{
+			name: "removes_nested_directory",
+			files: map[string]string{
+				"nested/file.txt":     "content",
+				"nested/sub/file.txt": "content",
+				"remove.txt":          "content",
+			},
+			keep:      map[string]struct{}{},
+			want:      []string{},
+			createDir: true,
+		},
+		{
+			name:      "nil_keep_removes_all",
+			files:     map[string]string{"a.txt": "a", "b.txt": "b"},
+			keep:      nil,
+			want:      []string{},
+			createDir: true,
+		},
+		{
+			name:      "empty_keep_removes_all",
+			files:     map[string]string{"a.txt": "a", "b.txt": "b"},
+			keep:      map[string]struct{}{},
+			want:      []string{},
+			createDir: true,
+		},
+		{
+			name:      "empty_directory",
+			files:     map[string]string{},
+			keep:      nil,
+			want:      []string{},
+			createDir: true,
+		},
+		{
+			name:    "directory_not_found",
+			wantErr: fs.ErrNotExist,
+		},
+		{
+			name:      "empty_path",
+			emptyPath: true,
+			wantErr:   fs.ErrNotExist,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := filepath.Join(t.TempDir(), "target")
+
+			if tt.createDir {
+				if err := os.MkdirAll(dir, files.DirPerm); err != nil {
+					t.Fatalf("MkdirAll() error = %v", err)
+				}
+
+				for name, content := range tt.files {
+					path := filepath.Join(dir, name)
+					if err := os.MkdirAll(filepath.Dir(path), files.DirPerm); err != nil {
+						t.Fatalf("MkdirAll() error = %v", err)
+					}
+					if err := os.WriteFile(path, []byte(content), files.FilePerm); err != nil {
+						t.Fatalf("WriteFile() error = %v", err)
+					}
+				}
+			}
+
+			if tt.emptyPath {
+				dir = ""
+			}
+
+			err := files.RemoveWithException(dir, tt.keep)
+
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("RemoveWithException() error = %v; want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RemoveWithException() unexpected error = %v", err)
+			}
+
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatalf("ReadDir() error = %v", err)
+			}
+
+			got := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				got = append(got, entry.Name())
+			}
+
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("remaining entries = %v; want %v", got, tt.want)
 			}
 		})
 	}

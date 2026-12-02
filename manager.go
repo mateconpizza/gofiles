@@ -55,6 +55,10 @@ func (fm *FileManager) RmAll(path string) error { return RemoveAll(path) }
 // RmEmptyDirs removes empty directories.
 func (fm *FileManager) RmEmptyDirs(root string) error { return RemoveEmptyDirs(root) }
 
+// RmAllWithException removes all entries in dir except those whose names are
+// in keep.
+func (fm *FileManager) RmAllWithException(path string, keep map[string]struct{}) error { return RemoveWithException(path, keep) }
+
 // Move moves/renames a file from src to dst.
 func (fm *FileManager) Move(src, dst string) error { return os.Rename(src, dst) }
 
